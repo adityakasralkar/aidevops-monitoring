@@ -67,6 +67,8 @@ var schema = []struct {
 	{CollErrorLogs, []mongo.IndexModel{
 		index("project_timestamp", bson.D{{Key: "project_id", Value: 1}, {Key: "timestamp", Value: -1}}).model(),
 		index("project_diagnosis_status", bson.D{{Key: "project_id", Value: 1}, {Key: "diagnosis_status", Value: 1}}).model(),
+		// The diagnoser looks for the oldest waiting error across all projects.
+		index("diagnosis_queue", bson.D{{Key: "diagnosis_status", Value: 1}, {Key: "timestamp", Value: 1}}).model(),
 	}},
 	// Latest logs per project.
 	{CollAppLogs, []mongo.IndexModel{

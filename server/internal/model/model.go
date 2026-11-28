@@ -61,8 +61,13 @@ const (
 )
 
 // Diagnosis status values for ErrorLogs. Every new error starts as PENDING;
-// the AI layer (later phase) moves it on.
-const DiagnosisPending = "PENDING"
+// the diagnoser sets COMPLETED (an answer was saved) or FAILED (no usable
+// answer after several tries).
+const (
+	DiagnosisPending   = "PENDING"
+	DiagnosisCompleted = "COMPLETED"
+	DiagnosisFailed    = "FAILED"
+)
 
 // IsErrorSeverity reports whether a log of this severity belongs in
 // ErrorLogs (ERROR, CRITICAL) rather than AppLogs (INFO, WARN).
@@ -83,10 +88,35 @@ type LogRecord struct {
 	ReceivedAt  time.Time      `bson:"received_at"` // when the server accepted it
 
 	// DiagnosisStatus is set only for ErrorLogs. The AI fields are filled
-	// in later by the AI diagnosis layer.
+	// in by the diagnoser.
 	DiagnosisStatus string `bson:"diagnosis_status,omitempty"`
 	AIRootCause     string `bson:"ai_root_cause,omitempty"`
 	AISuggestedFix  string `bson:"ai_suggested_fix,omitempty"`
+	// AIModel is the model that wrote the answer, e.g. "gemma3:4b".
+	AIModel string `bson:"ai_model,omitempty"`
+	// AIDurationMs is how long the model took to answer.
+	AIDurationMs int64 `bson:"ai_duration_ms,omitempty"`
+	// AIFinding names the rule that matched the error, if any.
+	AIFinding string `bson:"ai_finding,omitempty"`
+	// DiagnosisError says why a diagnosis FAILED.
+	DiagnosisError string     `bson:"diagnosis_error,omitempty"`
+	DiagnosedAt    *time.Time `bson:"diagnosed_at,omitempty"`
+	// DiagnosisAttempts counts tries; DiagnosisLeaseUntil marks an error as
+	// taken by a diagnoser until that time, so two workers never take it.
+	DiagnosisAttempts   int        `bson:"diagnosis_attempts,omitempty"`
+	DiagnosisLeaseUntil *time.Time `bson:"diagnosis_lease_until,omitempty"`
+}
+
+// Diagnosis is the result the diagnoser saves on an error.
+type Diagnosis struct {
+	Status     string // DiagnosisCompleted or DiagnosisFailed
+	RootCause  string
+	Fix        string
+	Model      string
+	DurationMs int64
+	Finding    string
+	Error      string // why it failed
+	At         time.Time
 }
 
 // Metric types (Decision #13).

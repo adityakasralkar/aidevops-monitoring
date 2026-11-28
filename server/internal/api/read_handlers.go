@@ -158,6 +158,11 @@ type logResponse struct {
 	DiagnosisStatus string         `json:"diagnosis_status,omitempty"`
 	AIRootCause     string         `json:"ai_root_cause,omitempty"`
 	AISuggestedFix  string         `json:"ai_suggested_fix,omitempty"`
+	AIModel         string         `json:"ai_model,omitempty"`
+	AIDurationMs    int64          `json:"ai_duration_ms,omitempty"`
+	AIFinding       string         `json:"ai_finding,omitempty"`
+	DiagnosisError  string         `json:"diagnosis_error,omitempty"`
+	DiagnosedAt     *time.Time     `json:"diagnosed_at,omitempty"`
 }
 
 func toLogResponse(l model.LogRecord) logResponse {
@@ -165,6 +170,8 @@ func toLogResponse(l model.LogRecord) logResponse {
 		ID: l.ID.Hex(), Timestamp: l.Timestamp, ReceivedAt: l.ReceivedAt, Severity: l.Severity,
 		Service: l.ServiceName, Message: l.Message, StackTrace: l.StackTrace, Attributes: l.Attributes,
 		DiagnosisStatus: l.DiagnosisStatus, AIRootCause: l.AIRootCause, AISuggestedFix: l.AISuggestedFix,
+		AIModel: l.AIModel, AIDurationMs: l.AIDurationMs, AIFinding: l.AIFinding,
+		DiagnosisError: l.DiagnosisError, DiagnosedAt: l.DiagnosedAt,
 	}
 }
 
@@ -292,6 +299,44 @@ type errorContext struct {
 	RelatedLogs []logResponse     `json:"related_logs"`
 }
 
+// ErrorContext is what happened around one error: the same evidence the
+// Errors page shows and the diagnoser reads.
+type ErrorContext = errorContext
+
+// MetricSeriesView is one metric of one service in an ErrorContext.
+type MetricSeriesView = metricSeriesOut
+
+// ChartPoint is one step of a MetricSeriesView.
+type ChartPoint = chartPoint
+
+// LogView is one log line in an ErrorContext.
+type LogView = logResponse
+
+// BuildErrorContext collects the project's metrics and the logs of the same
+// service from the window before the error (errorContextWindow).
+func BuildErrorContext(ctx context.Context, reader TelemetryReader, e model.LogRecord) (ErrorContext, error) {
+	start := e.Timestamp.Add(-errorContextWindow)
+	end := e.Timestamp.Add(time.Minute)
+	points, _, err := reader.MetricPoints(ctx, model.MetricQuery{ProjectID: e.ProjectID, Since: start.Add(-baselineLookback), Until: end})
+	if err != nil {
+		return ErrorContext{}, fmt.Errorf("context metrics: %w", err)
+	}
+	related, err := reader.Logs(ctx, model.LogQuery{
+		ProjectID: e.ProjectID, Service: e.ServiceName, Since: start, Until: e.Timestamp.Add(time.Millisecond), Limit: 30,
+	})
+	if err != nil {
+		return ErrorContext{}, fmt.Errorf("context logs: %w", err)
+	}
+	out := ErrorContext{WindowStart: start, WindowEnd: end, Metrics: summarizeMetrics(points, start, end, time.Minute)}
+	out.RelatedLogs = make([]logResponse, 0, len(related))
+	for _, l := range related {
+		if l.ID != e.ID {
+			out.RelatedLogs = append(out.RelatedLogs, toLogResponse(l))
+		}
+	}
+	return out, nil
+}
+
 // handleErrorDetail returns one error with the metrics of the whole project
 // and the logs of the same service from the 10 minutes before it: the same
 // context the AI diagnosis will read.
@@ -316,29 +361,12 @@ func (s *server) handleErrorDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	start := e.Timestamp.Add(-errorContextWindow)
-	end := e.Timestamp.Add(time.Minute)
-	points, _, err := s.Reader.MetricPoints(ctx, model.MetricQuery{ProjectID: p.ID, Since: start.Add(-baselineLookback), Until: end})
+	ec, err := BuildErrorContext(ctx, s.Reader, e)
 	if err != nil {
-		s.readFailed(w, r, "error context metrics", err, p)
+		s.readFailed(w, r, "error context", err, p)
 		return
 	}
-	related, err := s.Reader.Logs(ctx, model.LogQuery{
-		ProjectID: p.ID, Service: e.ServiceName, Since: start, Until: e.Timestamp.Add(time.Millisecond), Limit: 30,
-	})
-	if err != nil {
-		s.readFailed(w, r, "error context logs", err, p)
-		return
-	}
-
-	out := errorDetailResponse{logResponse: toLogResponse(e)}
-	out.Context = errorContext{WindowStart: start, WindowEnd: end, Metrics: summarizeMetrics(points, start, end, time.Minute)}
-	out.Context.RelatedLogs = make([]logResponse, 0, len(related))
-	for _, l := range related {
-		if l.ID != e.ID {
-			out.Context.RelatedLogs = append(out.Context.RelatedLogs, toLogResponse(l))
-		}
-	}
+	out := errorDetailResponse{logResponse: toLogResponse(e), Context: ec}
 	writeJSON(w, http.StatusOK, out)
 }
 

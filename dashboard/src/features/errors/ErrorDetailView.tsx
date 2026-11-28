@@ -9,7 +9,7 @@ import { ApiError } from '../../lib/api'
 import { apiErrorMessage } from '../../lib/errors'
 import { compactNumber, dateTime, logTime, ms } from '../../lib/format'
 import type { ErrorDetail, MetricSeries } from '../../lib/types'
-import { diagnosisLabel } from './diagnosis'
+import { diagnosisLabel, findingName } from './diagnosis'
 import type { ErrorSearch } from './filters'
 import { useErrorDetail } from './queries'
 import styles from './Errors.module.css'
@@ -35,6 +35,19 @@ function pickCharts(detail: ErrorDetail): MetricSeries[] {
   const same = withData.filter((m) => m.service === detail.service)
   const other = withData.filter((m) => m.service !== detail.service)
   return [...same, ...other].slice(0, MAX_CHARTS)
+}
+
+/** "Diagnosed by gemma3:4b in 12.4 s · rule check: memory leak" */
+function AiMeta({ detail }: { detail: ErrorDetail }) {
+  const parts: string[] = []
+  if (detail.ai_model) {
+    const took = detail.ai_duration_ms ? ` in ${ms(detail.ai_duration_ms)}` : ''
+    parts.push(`${detail.diagnosis_status === 'FAILED' ? 'Tried' : 'Diagnosed'} by ${detail.ai_model}${took}`)
+  }
+  if (detail.ai_finding) parts.push(`rule check: ${findingName(detail.ai_finding)}`)
+  if (detail.diagnosed_at) parts.push(dateTime(detail.diagnosed_at))
+  if (parts.length === 0) return null
+  return <p className={styles.small}>{parts.join(' · ')}</p>
 }
 
 function AiCard({ detail }: { detail: ErrorDetail }) {
@@ -69,16 +82,21 @@ function AiCard({ detail }: { detail: ErrorDetail }) {
                 <p className={styles.preLine}>{detail.ai_suggested_fix}</p>
               </div>
             )}
+            <AiMeta detail={detail} />
           </>
         )}
         {status === 'PENDING' && (
           <p>
-            This error is stored with status <code>PENDING</code>, together with the logs and metrics from the 10
-            minutes before it, ready for the AI diagnosis. Until then, use the context below to investigate.
+            This error is waiting for the AI diagnosis. The answer appears here on its own once the diagnoser has
+            looked at it, using the logs and metrics from the 10 minutes before the error. Until then, use the context
+            below to investigate.
           </p>
         )}
         {status === 'FAILED' && (
-          <p>The AI's answer could not be read as a diagnosis, so nothing was saved. The error itself is stored safely.</p>
+          <>
+            <p>{detail.diagnosis_error ?? 'The AI did not give a usable answer, so nothing was saved.'} The error itself is stored safely.</p>
+            <AiMeta detail={detail} />
+          </>
         )}
       </div>
       <p className={styles.aiFoot}>Suggestions only. AIDevOps never changes, restarts or patches your app.</p>

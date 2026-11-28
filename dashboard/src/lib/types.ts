@@ -67,6 +67,14 @@ export interface LogEntry {
   diagnosis_status?: DiagnosisStatus
   ai_root_cause?: string
   ai_suggested_fix?: string
+  /** The model that answered, e.g. "gemma3:4b". */
+  ai_model?: string
+  ai_duration_ms?: number
+  /** Which built-in rule matched, if any (e.g. "memory_leak"). */
+  ai_finding?: string
+  /** Why the diagnosis failed. */
+  diagnosis_error?: string
+  diagnosed_at?: string
 }
 
 export interface LogPage {

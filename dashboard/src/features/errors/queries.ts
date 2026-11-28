@@ -36,6 +36,6 @@ export function useErrorDetail(projectId: string, errorId: string | undefined) {
       }),
     enabled: Boolean(errorId),
     // A pending diagnosis can complete later; look again now and then.
-    refetchInterval: (query) => (query.state.data?.diagnosis_status === 'PENDING' ? 30_000 : false),
+    refetchInterval: (query) => (query.state.data?.diagnosis_status === 'PENDING' ? 10_000 : false),
   })
 }
