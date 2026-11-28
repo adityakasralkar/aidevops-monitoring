@@ -73,6 +73,8 @@ func TestParseAnswer(t *testing.T) {
 		{"fenced", "```json\n" + good + "\n```", false},
 		{"with text", "Here you go: " + good + " hope it helps", false},
 		{"empty field", `{"root_cause":"x","suggested_fix":"  "}`, true},
+		{"empty list", `{"root_cause":"x","suggested_fix":[]}`, true},
+		{"numbers list", `{"root_cause":"x","suggested_fix":[1,2]}`, true},
 		{"not json", "I think the pool is too small.", true},
 		{"broken json", `{"root_cause": "x", `, true},
 	}
@@ -92,5 +94,18 @@ func TestParseAnswer(t *testing.T) {
 				t.Errorf("answer = %+v", a)
 			}
 		})
+	}
+}
+
+func TestParseAnswerList(t *testing.T) {
+	a, err := ParseAnswer(`{"root_cause":["Pool too small."],"suggested_fix":["Raise the pool size.", " ", "Move the export to a job."]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.RootCause != "Pool too small." {
+		t.Errorf("one-item list: %q", a.RootCause)
+	}
+	if want := "1. Raise the pool size.\n2. Move the export to a job."; a.Fix != want {
+		t.Errorf("fix = %q, want %q", a.Fix, want)
 	}
 }

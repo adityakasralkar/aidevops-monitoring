@@ -18,6 +18,15 @@ func fakeOllama(t *testing.T, chat http.HandlerFunc) *httptest.Server {
 	mux.HandleFunc("GET /api/tags", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"models":[{"name":"gemma3:4b"},{"name":"qwen3:latest"}]}`))
 	})
+	mux.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Model string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in.Model == "qwen3" {
+			_, _ = w.Write([]byte(`{"capabilities":["completion","tools","thinking"]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"capabilities":["completion"]}`))
+	})
 	if chat != nil {
 		mux.HandleFunc("POST /api/chat", chat)
 	}
@@ -115,4 +124,71 @@ func TestOllamaCompleteErrors(t *testing.T) {
 			t.Errorf("err = %v, want errUnusable", err)
 		}
 	})
+}
+
+func TestOllamaCheckReadsThinking(t *testing.T) {
+	srv := fakeOllama(t, nil)
+	plain, thinker := NewOllama(srv.URL, "gemma3:4b"), NewOllama(srv.URL, "qwen3")
+	for _, o := range []*Ollama{plain, thinker} {
+		if err := o.Check(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if plain.Thinking() || !thinker.Thinking() {
+		t.Errorf("thinking: plain=%v thinker=%v, want false and true", plain.Thinking(), thinker.Thinking())
+	}
+}
+
+func TestOllamaSendsThinkWhenSupported(t *testing.T) {
+	var got ollamaRequest
+	srv := fakeOllama(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":"{}"}}`))
+	})
+	o := NewOllama(srv.URL, "qwen3")
+	if err := o.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Complete(context.Background(), Prompt{}); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Think {
+		t.Error("think was not sent for a model that supports it")
+	}
+}
+
+func TestOllamaRetriesWithoutFormat(t *testing.T) {
+	var calls, withFormat int
+	srv := fakeOllama(t, func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		calls++
+		if _, ok := req["format"]; ok {
+			withFormat++
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"error":"structured output is unavailable"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":"` + "```json\\n" + `{\"root_cause\":\"a\",\"suggested_fix\":\"b\"}` + "\\n```" + `"}}`))
+	})
+	o := NewOllama(srv.URL, "gemma3:4b")
+
+	raw, err := o.Complete(context.Background(), Prompt{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := ParseAnswer(raw); err != nil || a.RootCause != "a" {
+		t.Fatalf("answer %+v, %v", a, err)
+	}
+	if calls != 2 || withFormat != 1 {
+		t.Fatalf("calls=%d with format=%d, want 2 and 1", calls, withFormat)
+	}
+
+	// The refusal is remembered: the next error is asked once, without the schema.
+	if _, err := o.Complete(context.Background(), Prompt{}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 || withFormat != 1 {
+		t.Errorf("calls=%d with format=%d, want 3 and 1", calls, withFormat)
+	}
 }

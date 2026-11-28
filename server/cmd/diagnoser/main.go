@@ -56,7 +56,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger.Info("model ready", "provider", cfg.Provider, "model", provider.Name(), "url", cfg.BaseURL)
+	logger.Info("model ready", "provider", cfg.Provider, "model", provider.Name(), "thinking", provider.Thinking(), "url", cfg.BaseURL)
 
 	db, err := connectDB(ctx, cfg)
 	if err != nil {

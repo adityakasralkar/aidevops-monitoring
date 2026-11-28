@@ -158,14 +158,50 @@ func ParseAnswer(raw string) (Answer, error) {
 	if start < 0 || end <= start {
 		return Answer{}, fmt.Errorf("%w: no JSON object", errUnusable)
 	}
-	var a Answer
-	if err := json.Unmarshal([]byte(raw[start:end+1]), &a); err != nil {
+	var got struct {
+		RootCause textOrList `json:"root_cause"`
+		Fix       textOrList `json:"suggested_fix"`
+	}
+	if err := json.Unmarshal([]byte(raw[start:end+1]), &got); err != nil {
 		return Answer{}, fmt.Errorf("%w: %v", errUnusable, err)
 	}
-	a.RootCause = cut(strings.TrimSpace(a.RootCause), maxAnswerField)
-	a.Fix = cut(strings.TrimSpace(a.Fix), maxAnswerField)
+	a := Answer{
+		RootCause: cut(strings.TrimSpace(string(got.RootCause)), maxAnswerField),
+		Fix:       cut(strings.TrimSpace(string(got.Fix)), maxAnswerField),
+	}
 	if a.RootCause == "" || a.Fix == "" {
 		return Answer{}, fmt.Errorf("%w: empty root_cause or suggested_fix", errUnusable)
 	}
 	return a, nil
+}
+
+// textOrList reads a JSON string, or a list of strings as numbered lines.
+// Models that reason first often answer the fix as a list of steps.
+type textOrList string
+
+func (t *textOrList) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*t = textOrList(s)
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(b, &list); err != nil {
+		return fmt.Errorf("want text or a list of text")
+	}
+	var steps []string
+	for _, item := range list {
+		if item = strings.TrimSpace(item); item != "" {
+			steps = append(steps, item)
+		}
+	}
+	if len(steps) == 1 {
+		*t = textOrList(steps[0])
+		return nil
+	}
+	for i := range steps {
+		steps[i] = fmt.Sprintf("%d. %s", i+1, steps[i])
+	}
+	*t = textOrList(strings.Join(steps, "\n"))
+	return nil
 }
