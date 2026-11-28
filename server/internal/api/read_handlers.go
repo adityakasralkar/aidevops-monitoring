@@ -513,19 +513,38 @@ func buildSeries(points []model.MetricPoint, since, until time.Time, step time.D
 // summarizeMetrics charts every metric of every service in [since, until),
 // ordered by name then service (used for an error's context).
 func summarizeMetrics(points []model.MetricPoint, since, until time.Time, step time.Duration) []metricSeriesOut {
-	byMetric := map[[2]string][]model.MetricPoint{}
+	byMetric := map[[3]string][]model.MetricPoint{}
 	for _, p := range points {
-		k := [2]string{p.MetricName, p.ServiceName}
+		k := [3]string{p.MetricName, p.ServiceName, stateOf(p)}
 		byMetric[k] = append(byMetric[k], p)
 	}
 	out := make([]metricSeriesOut, 0, len(byMetric))
-	for _, pts := range byMetric {
-		out = append(out, buildSeries(pts, since, until, step))
+	for k, pts := range byMetric {
+		s := buildSeries(pts, since, until, step)
+		if k[2] != "" {
+			s.Name += " (" + k[2] + ")" // e.g. db.client.connection.count (used)
+		}
+		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b metricSeriesOut) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Service, b.Service))
 	})
 	return out
+}
+
+// stateOf returns the value of a "*.state" attribute. OpenTelemetry uses it
+// to split one metric into parts that must not be added together, such as
+// db.client.connection.state = used / idle: 10 used and 0 idle means the
+// pool is full, while their sum (10) says nothing.
+func stateOf(p model.MetricPoint) string {
+	key := ""
+	for k := range p.Attributes {
+		if strings.HasSuffix(k, ".state") && (key == "" || k < key) {
+			key = k
+		}
+	}
+	s, _ := p.Attributes[key].(string)
+	return s
 }
 
 // handleMetricSeries charts one metric: ?name= (required) ?service= ?range=.

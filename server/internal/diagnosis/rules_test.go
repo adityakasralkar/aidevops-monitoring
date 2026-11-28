@@ -40,6 +40,12 @@ func TestDetectFourFaults(t *testing.T) {
 			want:    "connection_pool_exhaustion",
 		},
 		{
+			name:    "pool exhausted, node-postgres wording",
+			message: "timeout exceeded when trying to connect",
+			metrics: []api.MetricSeriesView{series("db.client.connection.count", model.MetricSum, 2, 10, 10)},
+			want:    "connection_pool_exhaustion",
+		},
+		{
 			name:    "memory text",
 			message: "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
 			want:    "memory_leak",

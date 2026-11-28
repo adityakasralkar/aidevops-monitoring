@@ -109,3 +109,15 @@ func TestParseAnswerList(t *testing.T) {
 		t.Errorf("fix = %q, want %q", a.Fix, want)
 	}
 }
+
+func TestMetricLinesPutsChangesFirst(t *testing.T) {
+	var metrics []api.MetricSeriesView
+	for _, name := range []string{"a.flat", "b.flat", "c.flat"} {
+		metrics = append(metrics, series(name, model.MetricGauge, 5, 5, 5))
+	}
+	metrics = append(metrics, series("z.heap.used", model.MetricGauge, 100, 200, 400))
+	lines := metricLines(api.ErrorContext{Metrics: metrics})
+	if !strings.Contains(lines[0], "z.heap.used") {
+		t.Errorf("first line = %q, want the series that changed", lines[0])
+	}
+}

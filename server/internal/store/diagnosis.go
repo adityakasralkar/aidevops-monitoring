@@ -13,14 +13,16 @@ import (
 	"github.com/adityakasralkar/aidevops-monitoring/server/internal/model"
 )
 
-// ClaimPendingError takes the oldest PENDING error that no diagnoser holds,
-// marks it as held until now+lease and counts the attempt. The update is a
-// single atomic operation, so two diagnosers can never take the same error.
+// ClaimPendingError takes the oldest PENDING error that happened before
+// `settled` and that no diagnoser holds, marks it as held until now+lease
+// and counts the attempt. The update is a single atomic operation, so two
+// diagnosers can never take the same error.
 // If a diagnoser dies, the lease runs out and the error is taken again.
 // It returns model.ErrNotFound when nothing is waiting.
-func (s *Store) ClaimPendingError(ctx context.Context, now time.Time, lease time.Duration) (model.LogRecord, error) {
+func (s *Store) ClaimPendingError(ctx context.Context, now, settled time.Time, lease time.Duration) (model.LogRecord, error) {
 	filter := bson.D{
 		{Key: "diagnosis_status", Value: model.DiagnosisPending},
+		{Key: "timestamp", Value: bson.D{{Key: "$lte", Value: settled}}},
 		{Key: "$or", Value: bson.A{
 			bson.D{{Key: "diagnosis_lease_until", Value: bson.D{{Key: "$exists", Value: false}}}},
 			bson.D{{Key: "diagnosis_lease_until", Value: bson.D{{Key: "$lte", Value: now}}}},

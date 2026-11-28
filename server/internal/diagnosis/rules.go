@@ -21,7 +21,7 @@ type Finding struct {
 // first, in this order; a steadily rising memory metric is only used when
 // no text matched, so a clear message always wins over a metric trend.
 var (
-	poolText    = regexp.MustCompile(`(?i)(connection pool|pool (is )?exhausted|timed out acquiring|acquire.{0,20}connection|too many (connections|clients)|remaining connection slots)`)
+	poolText    = regexp.MustCompile(`(?i)(connection pool|pool (is )?exhausted|timed out acquiring|acquire.{0,20}connection|timeout exceeded when trying to connect|too many (connections|clients)|remaining connection slots)`)
 	memoryText  = regexp.MustCompile(`(?i)(out of memory|heap (limit|out of memory)|javascript heap|allocation failed|\bOOM\b|MemoryError|OutOfMemoryError|cannot allocate memory)`)
 	nilText     = regexp.MustCompile(`(?i)(nil pointer|null pointer|NullPointerException|cannot read propert(y|ies) of (undefined|null)|undefined is not (a function|an object)|'NoneType' object|NoneType.{0,30}attribute|is not defined\b)`)
 	slowText    = regexp.MustCompile(`(?i)(did not respond|timed? ?out|deadline exceeded|ETIMEDOUT|ECONNRESET|ECONNREFUSED|504|gateway time-?out|read timeout|request timeout)`)

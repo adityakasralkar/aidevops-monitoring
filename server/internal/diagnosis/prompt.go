@@ -102,10 +102,17 @@ func BuildPrompt(e model.LogRecord, ec api.ErrorContext, f *Finding) Prompt {
 	return Prompt{System: systemPrompt, User: b.String()}
 }
 
-// metricLines shows each series as its values, sorted by metric name.
+// metricLines shows each series as its values. Series that changed most
+// come first, so the limit drops flat, uninteresting ones.
 func metricLines(ec api.ErrorContext) []string {
 	series := append([]api.MetricSeriesView(nil), ec.Metrics...)
-	sort.SliceStable(series, func(i, j int) bool { return series[i].Name < series[j].Name })
+	sort.SliceStable(series, func(i, j int) bool {
+		ci, cj := change(seriesValues(series[i])), change(seriesValues(series[j]))
+		if ci != cj {
+			return ci > cj
+		}
+		return series[i].Name < series[j].Name
+	})
 	var out []string
 	for _, m := range series {
 		v := seriesValues(m)
@@ -204,4 +211,19 @@ func (t *textOrList) UnmarshalJSON(b []byte) error {
 	}
 	*t = textOrList(strings.Join(steps, "\n"))
 	return nil
+}
+
+// change is how much a series moved: (highest - lowest) / highest.
+func change(v []float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	lo, hi := v[0], v[0]
+	for _, x := range v {
+		lo, hi = min(lo, x), max(hi, x)
+	}
+	if hi <= 0 {
+		return 0
+	}
+	return (hi - lo) / hi
 }

@@ -36,7 +36,7 @@ func TestDiagnosisQueue(t *testing.T) {
 		return got
 	}
 
-	first, err := s.ClaimPendingError(ctx, now, time.Minute)
+	first, err := s.ClaimPendingError(ctx, now, now, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,16 +44,16 @@ func TestDiagnosisQueue(t *testing.T) {
 		t.Fatalf("claimed %s attempts=%d, want the oldest with 1 attempt", first.ID.Hex(), first.DiagnosisAttempts)
 	}
 
-	second, err := s.ClaimPendingError(ctx, now, time.Minute)
+	second, err := s.ClaimPendingError(ctx, now, now, time.Minute)
 	if err != nil || second.ID != errs[1].ID {
 		t.Fatalf("second claim = %s, %v; want the other error (the first is held)", second.ID.Hex(), err)
 	}
-	if _, err := s.ClaimPendingError(ctx, now, time.Minute); !errors.Is(err, model.ErrNotFound) {
+	if _, err := s.ClaimPendingError(ctx, now, now, time.Minute); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("third claim err = %v, want ErrNotFound while both are held", err)
 	}
 
 	t.Run("an expired lease is taken again", func(t *testing.T) {
-		again, err := s.ClaimPendingError(ctx, now.Add(2*time.Minute), time.Minute)
+		again, err := s.ClaimPendingError(ctx, now.Add(2*time.Minute), now.Add(2*time.Minute), time.Minute)
 		if err != nil || again.ID != errs[0].ID || again.DiagnosisAttempts != 2 {
 			t.Fatalf("claim = %s attempts=%d err=%v", again.ID.Hex(), again.DiagnosisAttempts, err)
 		}
@@ -69,7 +69,7 @@ func TestDiagnosisQueue(t *testing.T) {
 			t.Errorf("attempts=%d lease=%v", got.DiagnosisAttempts, got.DiagnosisLeaseUntil)
 		}
 		// errs[1]'s lease ended at now+1m, errs[0] waits until now+10m.
-		next, err := s.ClaimPendingError(ctx, now.Add(5*time.Minute), time.Minute)
+		next, err := s.ClaimPendingError(ctx, now.Add(5*time.Minute), now.Add(5*time.Minute), time.Minute)
 		if err != nil || next.ID != errs[1].ID {
 			t.Errorf("claim = %s, %v; want the error that is not waiting", next.ID.Hex(), err)
 		}
@@ -88,10 +88,10 @@ func TestDiagnosisQueue(t *testing.T) {
 			got.AIModel != "gemma3:4b" || got.AIDurationMs != 8200 || got.DiagnosisLeaseUntil != nil {
 			t.Errorf("saved = %+v", got)
 		}
-		if _, err := s.ClaimPendingError(ctx, now.Add(time.Hour), time.Minute); err != nil {
+		if _, err := s.ClaimPendingError(ctx, now.Add(time.Hour), now.Add(time.Hour), time.Minute); err != nil {
 			t.Fatalf("the other error should still be pending: %v", err)
 		}
-		if _, err := s.ClaimPendingError(ctx, now.Add(time.Hour), time.Minute); !errors.Is(err, model.ErrNotFound) {
+		if _, err := s.ClaimPendingError(ctx, now.Add(time.Hour), now.Add(time.Hour), time.Minute); !errors.Is(err, model.ErrNotFound) {
 			t.Errorf("a COMPLETED error was claimed again: %v", err)
 		}
 	})
@@ -101,4 +101,22 @@ func TestDiagnosisQueue(t *testing.T) {
 			t.Errorf("err = %v, want ErrNotFound", err)
 		}
 	})
+}
+
+func TestClaimSkipsUnsettledErrors(t *testing.T) {
+	s := newSchemaStore(t)
+	ctx := testCtx(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	e := testLogs(1, model.SeverityError, bson.NewObjectID())
+	e[0].Timestamp = now.Add(-5 * time.Second)
+	e[0].DiagnosisStatus = model.DiagnosisPending
+	if err := s.InsertErrorLogs(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimPendingError(ctx, now, now.Add(-20*time.Second), time.Minute); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound for a 5 s old error with a 20 s settle time", err)
+	}
+	if _, err := s.ClaimPendingError(ctx, now, now, time.Minute); err != nil {
+		t.Fatalf("once settled it should be claimed: %v", err)
+	}
 }

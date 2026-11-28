@@ -17,7 +17,7 @@ import (
 // Store is what the worker needs from the database.
 type Store interface {
 	api.TelemetryReader
-	ClaimPendingError(ctx context.Context, now time.Time, lease time.Duration) (model.LogRecord, error)
+	ClaimPendingError(ctx context.Context, now, settled time.Time, lease time.Duration) (model.LogRecord, error)
 	SaveDiagnosis(ctx context.Context, id bson.ObjectID, d model.Diagnosis) error
 	RetryErrorAt(ctx context.Context, id bson.ObjectID, at time.Time, countAttempt bool) error
 }
@@ -29,7 +29,10 @@ type Config struct {
 	PollInterval time.Duration // pause when nothing is waiting
 	MaxAttempts  int           // tries before an error is marked FAILED
 	RetryDelay   time.Duration // wait before trying an error again
-	Now          func() time.Time
+	// Settle is how old an error must be before it is diagnosed, so the
+	// metrics apps send just after it (every 15 s or so) are stored too.
+	Settle time.Duration
+	Now    func() time.Time
 }
 
 func (c *Config) defaults() {
@@ -47,6 +50,9 @@ func (c *Config) defaults() {
 	}
 	if c.RetryDelay <= 0 {
 		c.RetryDelay = 30 * time.Second
+	}
+	if c.Settle <= 0 {
+		c.Settle = 20 * time.Second
 	}
 	if c.Now == nil {
 		c.Now = func() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
@@ -106,7 +112,8 @@ func (w *Worker) lease() time.Duration { return w.cfg.Timeout + time.Minute }
 // Step diagnoses at most one waiting error. It reports whether it found
 // one and how long the loop should pause before the next step (0 = none).
 func (w *Worker) Step(ctx context.Context) (worked bool, pause time.Duration) {
-	e, err := w.store.ClaimPendingError(ctx, w.cfg.Now(), w.lease())
+	now := w.cfg.Now()
+	e, err := w.store.ClaimPendingError(ctx, now, now.Add(-w.cfg.Settle), w.lease())
 	if errors.Is(err, model.ErrNotFound) {
 		return false, 0
 	}

@@ -36,10 +36,10 @@ func newFakeStore(errs ...model.LogRecord) *fakeStore {
 	return &fakeStore{pending: errs, saved: map[bson.ObjectID]model.Diagnosis{}}
 }
 
-func (s *fakeStore) ClaimPendingError(_ context.Context, _ time.Time, _ time.Duration) (model.LogRecord, error) {
+func (s *fakeStore) ClaimPendingError(_ context.Context, _, settled time.Time, _ time.Duration) (model.LogRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.pending) == 0 {
+	if len(s.pending) == 0 || s.pending[0].Timestamp.After(settled) {
 		return model.LogRecord{}, model.ErrNotFound
 	}
 	e := s.pending[0]
@@ -253,5 +253,14 @@ func TestRunDiagnosesAllThenStops(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("Run did not stop after cancel")
+	}
+}
+
+func TestStepWaitsForErrorToSettle(t *testing.T) {
+	e := pendingError(0)
+	e.Timestamp = testNow.Add(-5 * time.Second) // too new: its metrics may not be stored yet
+	store := newFakeStore(e)
+	if worked, _ := newTestWorker(store, &fakeModel{reply: goodReply}).Step(context.Background()); worked {
+		t.Fatal("an error younger than the settle time was diagnosed")
 	}
 }
